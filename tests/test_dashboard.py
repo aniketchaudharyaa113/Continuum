@@ -1,4 +1,4 @@
-"""Tests for dashboard FastAPI routes, grouping, Correct, and Forget actions."""
+"""Tests for dashboard FastAPI routes, briefing panel, counters, Correct, and Forget actions."""
 from __future__ import annotations
 
 import json
@@ -15,7 +15,7 @@ def test_dashboard_state_correct_and_forget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "run_off.jsonl").write_text(
-        json.dumps({"event": "brief", "run_id": "run_off", "agent": "opencode", "mode": "off", "epoch_s": 100.0})
+        json.dumps({"event": "brief", "run_id": "run_off", "agent": "opencode", "mode": "off", "space": "continuum_control", "epoch_s": 100.0})
         + "\n"
         + json.dumps({"event": "test", "run_id": "run_off", "agent": "opencode", "mode": "off", "passed": False, "epoch_s": 160.0})
         + "\n"
@@ -36,22 +36,30 @@ def test_dashboard_state_correct_and_forget(
 
     sample_memories = [
         {"id": 1, "text": "[DEAD_END] TTL=0 fails cache hit test", "type": "DEAD_END", "source": {"title": "DEAD_END", "labels": {"type": "DEAD_END"}}},
-        {"id": 2, "text": "[WORKING_FIX] Keep full region in normalizer", "type": "WORKING_FIX", "source": {"title": "WORKING_FIX", "labels": {"type": "WORKING_FIX"}}},
-        {"id": 3, "text": "[HANDOFF] Done: fixed normalizer | Next: run demo", "type": "HANDOFF", "source": {"title": "HANDOFF", "labels": {"type": "HANDOFF"}}},
+        {"id": 2, "text": "[WORKING_FIX] Keep full region in compliance", "type": "WORKING_FIX", "source": {"title": "WORKING_FIX", "labels": {"type": "WORKING_FIX"}}},
+        {"id": 3, "text": "[HANDOFF] Done: fixed compliance | Next: run demo", "type": "HANDOFF", "source": {"title": "HANDOFF", "labels": {"type": "HANDOFF"}}},
     ]
 
     monkeypatch.setattr(
         memory,
         "context",
         lambda q, **kwargs: {
-            "context": "- TTL=0 fails cache hit test\n- Keep full region in normalizer",
+            "context": "- TTL=0 fails cache hit test\n- Keep full region in compliance",
             "empty": False,
             "memories": sample_memories[:2],
             "request_id": "req_ctx_1",
         },
     )
     monkeypatch.setattr(memory, "list_memories", lambda **kwargs: sample_memories)
-    monkeypatch.setattr(memory, "recall", lambda **kwargs: {"briefing": "", "now": [], "request_id": "req_br_1"})
+    monkeypatch.setattr(
+        memory,
+        "recall",
+        lambda **kwargs: {
+            "briefing": "Where things stand: compliance overwrite fixed; avoid changing cache/store.py TTL.",
+            "now": ["Skip cache/store.py expires_at"],
+            "request_id": "req_br_1",
+        },
+    )
     monkeypatch.setattr(memory, "last_request_id", lambda: "req_list_1")
 
     corrected_calls = []
@@ -71,6 +79,9 @@ def test_dashboard_state_correct_and_forget(
     html_res = client.get("/")
     assert html_res.status_code == 200
     assert "What does the team remember?" in html_res.text
+    assert "Fresh Agent Briefing" in html_res.text
+    assert "Dead Ends Skipped" in html_res.text
+    assert "Minutes Saved" in html_res.text
     assert "Session Handoff Panel" in html_res.text
 
     state_res = client.get("/api/state")
@@ -79,6 +90,9 @@ def test_dashboard_state_correct_and_forget(
     assert len(data["grouped"]["DEAD_END"]) == 1
     assert len(data["grouped"]["WORKING_FIX"]) == 1
     assert len(data["handoffs"]) == 1
+    assert "compliance overwrite fixed" in data["briefing_text"]
+    assert data["counters"]["dead_ends_skipped_total"] == 1
+    assert data["counters"]["minutes_saved"] == 1.5
     assert data["measurements"]["comparisons"][0]["headline"] == "1 fewer attempts, 1.50 minutes saved"
 
     cor_res = client.post("/api/memories/2/correct", json={"text": "Updated fix", "space": "team_continuum"})

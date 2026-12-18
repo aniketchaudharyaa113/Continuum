@@ -313,6 +313,73 @@ def compute_git_diff_hash(cwd: Optional[Path] = None) -> str:
     return hasher.hexdigest()
 
 
+def compute_changed_files(cwd: Optional[Path] = None) -> List[str]:
+    """Return sorted relative paths of modified/untracked files (excluding runs/.continuum/.venv)."""
+    work_dir = cwd or Path.cwd()
+    inside = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=str(work_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        return []
+    exclusions = [":(exclude)runs", ":(exclude).continuum", ":(exclude).venv", ":(exclude)*/__pycache__/*"]
+    proc = subprocess.run(
+        ["git", "status", "--porcelain", "--", ".", *exclusions],
+        cwd=str(work_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    paths: List[str] = []
+    for line in proc.stdout.splitlines():
+        if len(line) >= 4:
+            rel = line[3:].strip()
+            if " -> " in rel:
+                rel = rel.split(" -> ", 1)[1].strip()
+            if rel and "__pycache__" not in rel and not rel.endswith(".pyc"):
+                paths.append(rel)
+    return sorted(set(paths))
+
+
+def compute_git_diff_excerpt(cwd: Optional[Path] = None, max_chars: int = 2000) -> str:
+    """Return a bounded, secret-free git diff snippet for post-run dead-end comparison."""
+    work_dir = cwd or Path.cwd()
+    inside = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=str(work_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        return ""
+    exclusions = [
+        ":(exclude)runs",
+        ":(exclude).continuum",
+        ":(exclude).venv",
+        ":(exclude)*.env*",
+        ":(exclude)*.pem",
+        ":(exclude)*.key",
+    ]
+    has_head = subprocess.run(
+        ["git", "rev-parse", "--verify", "HEAD"],
+        cwd=str(work_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    ).returncode == 0
+    cmd = (
+        ["git", "diff", "HEAD", "--", ".", *exclusions]
+        if has_head
+        else ["git", "diff", "--", ".", *exclusions]
+    )
+    proc = subprocess.run(cmd, cwd=str(work_dir), capture_output=True, text=True, check=False)
+    return (proc.stdout or "")[:max_chars]
+
+
 def _detect_test_command(explicit_cmd: Optional[str], extra_args: Sequence[str], cwd: Path) -> List[str]:
     if extra_args:
         items = list(extra_args)
@@ -427,13 +494,22 @@ def _cmd_brief(args: argparse.Namespace) -> int:
     )
     tokens = _resolve_tokens(args.tokens)
 
-    briefing_text = memory.recall(
-        cue=task,
-        project=project,
-        budget_chars=args.budget_chars,
-        space=space,
-    )
+    with memory.agent_context(agent):
+        briefing_text = memory.recall(
+            cue=task,
+            project=project,
+            budget_chars=args.budget_chars,
+            space=space,
+        )
     assert isinstance(briefing_text, str)
+    surfaced_dead_ends = [
+        line.strip("-•* \t")
+        for line in briefing_text.splitlines()
+        if any(
+            marker in line.lower()
+            for marker in ("dead_end", "dead end", "do not retry", "avoid", "evict_at", "expires_at", "round_half_up", "ttl")
+        )
+    ]
     _append_event(
         run_id,
         {
@@ -445,6 +521,7 @@ def _cmd_brief(args: argparse.Namespace) -> int:
             "task": task,
             "chars": len(briefing_text),
             "found": bool(briefing_text.strip()),
+            "surfaced_dead_ends": surfaced_dead_ends,
             "request_id": memory.last_request_id(),
             "tokens": tokens,
         },
@@ -466,12 +543,13 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     )
     tokens = _resolve_tokens(args.tokens)
 
-    hits = memory.search_dead_ends(
-        proposal,
-        limit=args.limit,
-        project=project,
-        space=space,
-    )
+    with memory.agent_context(agent):
+        hits = memory.search_dead_ends(
+            proposal,
+            limit=args.limit,
+            project=project,
+            space=space,
+        )
     req_id = memory.last_request_id()
     if hits:
         _append_event(
@@ -486,6 +564,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
                 "proposal": proposal,
                 "matched_count": len(hits),
                 "matched_ids": [h.get("id") for h in hits if h.get("id") is not None],
+                "matched_texts": [str(h.get("text") or "")[:300] for h in hits[:3]],
                 "request_id": req_id,
                 "tokens": tokens,
             },
@@ -530,6 +609,23 @@ _RECORD_TYPE_MAP = {
 }
 
 
+def _last_test_event(run_id: str) -> Optional[Dict[str, Any]]:
+    path = _run_ledger_path(run_id)
+    if not path.exists():
+        return None
+    last: Optional[Dict[str, Any]] = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+            if rec.get("event") == "test":
+                last = rec
+        except json.JSONDecodeError:
+            continue
+    return last
+
+
 def _cmd_record(args: argparse.Namespace) -> int:
     note_type = _RECORD_TYPE_MAP[args.kind]
     space = _resolve_space(args.space)
@@ -541,31 +637,37 @@ def _cmd_record(args: argparse.Namespace) -> int:
     )
     tokens = _resolve_tokens(args.tokens)
 
-    res = memory.remember(
-        note_type,
-        args.note,
-        title=args.title,
-        project=project,
-        wait=not args.no_wait,
-        space=space,
-    )
-    _append_event(
-        run_id,
-        {
-            "event": "record",
-            "note_type": note_type,
-            "source_id": res.get("source_id"),
-            "status": res.get("status"),
-            "space": space,
-            "mode": mode,
-            "agent": agent,
-            "project": project,
-            "request_id": res.get("request_id"),
-            "tokens": tokens,
-        },
-    )
+    with memory.agent_context(agent):
+        res = memory.remember(
+            note_type,
+            args.note,
+            title=args.title,
+            project=project,
+            wait=not args.no_wait,
+            space=space,
+        )
+    last_test = _last_test_event(run_id) if note_type == "DEAD_END" else None
+    event_payload: Dict[str, Any] = {
+        "event": "record",
+        "note_type": note_type,
+        "note": args.note,
+        "deduplicated": bool(res.get("deduplicated", False)),
+        "source_id": res.get("source_id"),
+        "status": res.get("status"),
+        "space": space,
+        "mode": mode,
+        "agent": agent,
+        "project": project,
+        "request_id": res.get("request_id"),
+        "tokens": tokens,
+    }
+    if last_test:
+        event_payload["dead_end_diff_hash"] = last_test.get("diff_hash")
+        event_payload["dead_end_files"] = last_test.get("changed_files") or []
+    _append_event(run_id, event_payload)
+    dedup_tag = " [deduplicated]" if res.get("deduplicated") else ""
     print(
-        f"Recorded {note_type} in space '{space}' "
+        f"Recorded {note_type} in space '{space}'{dedup_tag} "
         f"(source_id={res.get('source_id')}, status={res.get('status')}, X-Request-ID={res.get('request_id') or '-'})"
     )
     return 0
@@ -581,14 +683,15 @@ def _cmd_handoff(args: argparse.Namespace) -> int:
     )
     tokens = _resolve_tokens(args.tokens)
 
-    res = memory.handoff(
-        done=args.done,
-        next=args.next,
-        broken=args.broken,
-        project=project,
-        wait=not args.no_wait,
-        space=space,
-    )
+    with memory.agent_context(agent):
+        res = memory.handoff(
+            done=args.done,
+            next=args.next,
+            broken=args.broken,
+            project=project,
+            wait=not args.no_wait,
+            space=space,
+        )
     _append_event(
         run_id,
         {
@@ -626,6 +729,8 @@ def _cmd_test(args: argparse.Namespace) -> int:
 
     cmd = _detect_test_command(args.cmd, args.test_args, cwd)
     diff_hash = compute_git_diff_hash(cwd)
+    changed_files = compute_changed_files(cwd)
+    diff_excerpt = compute_git_diff_excerpt(cwd)
 
     started = time.monotonic()
     proc = subprocess.run(cmd, cwd=str(cwd), check=False)
@@ -643,6 +748,8 @@ def _cmd_test(args: argparse.Namespace) -> int:
             "command": shlex.join(cmd),
             "cwd": str(cwd),
             "diff_hash": diff_hash,
+            "changed_files": changed_files,
+            "diff_excerpt": diff_excerpt,
             "duration_sec": elapsed,
             "space": space,
             "mode": mode,
@@ -670,7 +777,8 @@ def _cmd_correct(args: argparse.Namespace) -> int:
     )
     tokens = _resolve_tokens(args.tokens)
 
-    res = memory.correct_memory(args.memory_id, args.text, space=space)
+    with memory.agent_context(agent):
+        res = memory.correct_memory(args.memory_id, args.text, space=space)
     _append_event(
         run_id,
         {
@@ -694,7 +802,9 @@ def _cmd_correct(args: argparse.Namespace) -> int:
 def _cmd_stale(args: argparse.Namespace) -> int:
     space = _resolve_space(args.space)
     project = _resolve_project(args.project)
-    findings = memory.find_stale_decisions(project=project, space=space)
+    agent = _resolve_agent(None)
+    with memory.agent_context(agent):
+        findings = memory.find_stale_decisions(project=project, space=space)
     if args.json:
         print(json.dumps({"space": space, "stale_decisions": findings}, indent=2))
         return 0
@@ -703,11 +813,141 @@ def _cmd_stale(args: argparse.Namespace) -> int:
         return 0
     print(f"STALE DECISIONS ({len(findings)}) in space '{space}':")
     for item in findings:
-        print(f"- [old id={item['old_id']}] {item['old_text']}")
-        if item.get("newer_id") is not None:
-            print(f"  Conflicts with [new id={item['newer_id']}]: {item.get('newer_text', '')}")
+        old_ref = (
+            f"id={item['old_id']}"
+            if item.get("old_id") is not None
+            else f"source_id={item.get('old_source_id')}"
+        )
+        print(f"- [old {old_ref}] {item['old_text']}")
+        if item.get("newer_id") is not None or item.get("newer_source_id") is not None:
+            new_ref = (
+                f"id={item['newer_id']}"
+                if item.get("newer_id") is not None
+                else f"source_id={item.get('newer_source_id')}"
+            )
+            print(f"  Conflicts with [new {new_ref}]: {item.get('newer_text', '')}")
         print(f"  Reason: {item.get('reason', '')}")
-        print(f"  Fix: continuum correct {item['old_id']} --text \"<updated decision>\"")
+        if item.get("old_id") is not None:
+            print(f"  Fix: continuum correct {item['old_id']} --text \"<updated decision>\"")
+        elif item.get("old_source_id") is not None:
+            print(
+                f"  Note: consolidated into newer memory; review/remove source_id={item['old_source_id']} if needed"
+            )
+    return 0
+
+
+def parse_opencode_export(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Extract exact reported tokens and unique files read from an OpenCode session export."""
+    input_toks = 0
+    output_toks = 0
+    reasoning_toks = 0
+    cache_read_toks = 0
+    cache_write_toks = 0
+    has_tokens = False
+    files_read: List[str] = []
+    seen_files: set[str] = set()
+
+    def _add_file(raw_path: str) -> None:
+        cleaned = raw_path.strip().strip("'\"")
+        if not cleaned or cleaned in seen_files:
+            return
+        if "/.venv/" in cleaned or cleaned.endswith("/cli.py") or cleaned.endswith("memory.py"):
+            return
+        seen_files.add(cleaned)
+        files_read.append(cleaned)
+
+    for msg in data.get("messages") or []:
+        toks = msg.get("tokens")
+        if isinstance(toks, dict) and any(isinstance(toks.get(k), int) for k in ("input", "output", "reasoning")):
+            has_tokens = True
+            input_toks += int(toks.get("input") or 0)
+            output_toks += int(toks.get("output") or 0)
+            reasoning_toks += int(toks.get("reasoning") or 0)
+            cache = toks.get("cache") or {}
+            if isinstance(cache, dict):
+                cache_read_toks += int(cache.get("read") or 0)
+                cache_write_toks += int(cache.get("write") or 0)
+        for part in msg.get("content") or []:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            tool_name = str(part.get("name") or "").lower()
+            inp = (part.get("state") or {}).get("input") or {}
+            if not isinstance(inp, dict):
+                continue
+            if tool_name in ("read", "view"):
+                p = inp.get("filePath") or inp.get("file_path") or inp.get("path")
+                if isinstance(p, str):
+                    _add_file(p)
+            elif tool_name in ("shell", "bash"):
+                cmd = str(inp.get("command") or "")
+                for match in re.findall(r"(?:[^\s'\";&|]+/[^\s'\";&|]+\.(?:py|toml|json|md))", cmd):
+                    if not match.endswith("cli.py"):
+                        _add_file(match)
+                if re.search(r"\b(?:cat|head|tail|nl|sed|less|bat)\b", cmd):
+                    for match in re.findall(r"\b([A-Za-z0-9_.-]+\.(?:py|toml|json|md))\b", cmd):
+                        if match not in ("cli.py", "memory.py"):
+                            _add_file(match)
+
+    total_tokens = (input_toks + output_toks + reasoning_toks) if has_tokens else None
+    return {
+        "tokens": total_tokens,
+        "token_breakdown": {
+            "input": input_toks,
+            "output": output_toks,
+            "reasoning": reasoning_toks,
+            "cache_read": cache_read_toks,
+            "cache_write": cache_write_toks,
+        }
+        if has_tokens
+        else None,
+        "files_read": files_read,
+        "files_read_count": len(files_read),
+    }
+
+
+def _cmd_telemetry(args: argparse.Namespace) -> int:
+    space = _resolve_space(args.space)
+    mode = _resolve_mode(args.mode, space)
+    agent = _resolve_agent(args.agent)
+    project = _resolve_project(args.project)
+    run_id = _resolve_run_id(
+        args.run_id, create_if_missing=True, space=space, mode=mode, agent=agent, project=project
+    )
+
+    tokens = _resolve_tokens(args.tokens)
+    files_read_list: List[str] = list(args.files_read or [])
+    breakdown: Optional[Dict[str, Any]] = None
+
+    if args.opencode_export:
+        raw = json.loads(Path(args.opencode_export).read_text(encoding="utf-8"))
+        parsed = parse_opencode_export(raw)
+        if tokens is None and parsed.get("tokens") is not None:
+            tokens = int(parsed["tokens"])
+        if not files_read_list:
+            files_read_list = list(parsed.get("files_read") or [])
+        breakdown = parsed.get("token_breakdown")
+
+    files_read_count = args.files_read_count if args.files_read_count is not None else (len(files_read_list) if files_read_list else None)
+    ledger_path = _append_event(
+        run_id,
+        {
+            "event": "telemetry",
+            "space": space,
+            "mode": mode,
+            "agent": agent,
+            "project": project,
+            "model": args.model,
+            "role": args.role,
+            "tokens": tokens,
+            "token_breakdown": breakdown,
+            "files_read": files_read_list,
+            "files_read_count": files_read_count,
+            "session_id": args.session_id,
+        },
+    )
+    print(
+        f"Logged telemetry for run_id={run_id} (tokens={tokens}, files_read={files_read_count}) -> {ledger_path}"
+    )
     return 0
 
 
@@ -785,6 +1025,16 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common_flags(p_stale)
     p_stale.add_argument("--json", action="store_true", help="Output stale decision findings as JSON")
     p_stale.set_defaults(func=_cmd_stale)
+
+    p_tel = sub.add_parser("telemetry", help="Attach exact tool-reported tokens and files read to a run ledger")
+    _add_common_flags(p_tel)
+    p_tel.add_argument("--opencode-export", default=None, help="Path to `opencode session export` JSON")
+    p_tel.add_argument("--files-read", nargs="*", default=None, help="Unique file paths read by the agent")
+    p_tel.add_argument("--files-read-count", type=int, default=None, help="Count of unique files read")
+    p_tel.add_argument("--model", default=None, help="Model id used for this run")
+    p_tel.add_argument("--role", default=None, help="Run role: learning | control | memory_on")
+    p_tel.add_argument("--session-id", default=None, help="Tool session identifier")
+    p_tel.set_defaults(func=_cmd_telemetry)
 
     return parser
 
