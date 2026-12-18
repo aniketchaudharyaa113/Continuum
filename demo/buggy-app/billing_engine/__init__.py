@@ -1,6 +1,6 @@
-"""Billing engine package for the Continuum demo app."""
+"""Multi-currency enterprise pricing & invoicing engine."""
 
-from .models import QuoteRequest, QuoteResult
-from .service import BillingService
+from .models import InvoiceSummary, QuoteRequest, QuoteResult
+from .service import PricingService
 
-__all__ = ["BillingService", "QuoteRequest", "QuoteResult"]
+__all__ = ["InvoiceSummary", "PricingService", "QuoteRequest", "QuoteResult"]
