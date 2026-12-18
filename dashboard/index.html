@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Continuum — Team Memory Dashboard</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-muted: #f0f2f5;
+      --border: #d8dee6;
+      --text: #161b22;
+      --muted: #57606a;
+      --accent: #0969da;
+      --accent-dark: #0550ae;
+      --danger: #cf222e;
+      --danger-soft: #ffebe9;
+      --ok: #1a7f37;
+      --ok-soft: #dafbe1;
+      --warn: #9a6700;
+      --warn-soft: #fff8c5;
+      --info: #0969da;
+      --info-soft: #ddf4ff;
+      --purple: #6639ba;
+      --purple-soft: #fbefff;
+      --radius: 10px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 1rem 1.5rem;
+    }
+
+    .header-inner {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.3rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand p {
+      margin: 0.15rem 0 0;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    input[type="text"], input[type="search"], textarea {
+      font: inherit;
+      padding: 0.45rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface);
+      color: var(--text);
+    }
+
+    button {
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 500;
+      padding: 0.45rem 0.85rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    button:hover { background: var(--surface-muted); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button.primary:hover { background: var(--accent-dark); }
+    button.danger {
+      color: var(--danger);
+      border-color: #f3b7b9;
+      background: #fff;
+    }
+    button.danger:hover { background: var(--danger-soft); }
+
+    main {
+      max-width: 1200px;
+      margin: 1.25rem auto 2.5rem;
+      padding: 0 1.5rem;
+      display: grid;
+      gap: 1.25rem;
+    }
+
+    .grid-two {
+      display: grid;
+      grid-template-columns: 2fr 1fr;
+      gap: 1.25rem;
+      align-items: start;
+    }
+
+    @media (max-width: 900px) {
+      .grid-two { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.15rem 1.25rem;
+    }
+
+    .card h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1.05rem;
+    }
+
+    .sub {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin: 0 0 0.85rem;
+    }
+
+    .banner {
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      margin-bottom: 0.85rem;
+      font-size: 0.9rem;
+    }
+
+    .banner.headline {
+      background: var(--ok-soft);
+      border: 1px solid #aceebb;
+      color: #116329;
+      font-weight: 600;
+    }
+
+    .banner.error {
+      background: var(--danger-soft);
+      border: 1px solid #f3b7b9;
+      color: #82071e;
+    }
+
+    .context-block {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.75rem 0.9rem;
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      white-space: pre-wrap;
+      margin-bottom: 1rem;
+      max-block-size: 220px;
+      overflow: auto;
+    }
+
+    .group-title {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      margin: 1rem 0 0.5rem;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 0.15rem 0.5rem;
+      border-radius: 999px;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+
+    .badge-DEAD_END { background: var(--danger-soft); color: var(--danger); }
+    .badge-WORKING_FIX { background: var(--ok-soft); color: var(--ok); }
+    .badge-DECISION { background: var(--info-soft); color: var(--info); }
+    .badge-HANDOFF { background: var(--purple-soft); color: var(--purple); }
+    .badge-OTHER { background: var(--surface-muted); color: var(--muted); }
+
+    .memory-list {
+      display: grid;
+      gap: 0.6rem;
+    }
+
+    .memory-item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.7rem 0.85rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.75rem;
+      background: #fff;
+    }
+
+    .memory-body {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .memory-text {
+      margin: 0;
+      font-size: 0.92rem;
+      word-break: break-word;
+    }
+
+    .memory-meta {
+      margin: 0.3rem 0 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .memory-actions {
+      display: flex;
+      gap: 0.4rem;
+      flex-shrink: 0;
+    }
+
+    .memory-actions button {
+      padding: 0.25rem 0.55rem;
+      font-size: 0.8rem;
+    }
+
+    /* Responsive table pattern (Modern Web Guidance) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(440px, 70vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.88rem;
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+      background: var(--surface-muted);
+    }
+
+    th, td {
+      text-align: left;
+      padding: 0.6rem 0.75rem;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    tbody tr:last-child td, tbody tr:last-child th { border-bottom: none; }
+
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      background: var(--surface);
+      font-weight: 600;
+    }
+
+    @container (width < 600px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tr {
+        margin-block-end: 0.75rem;
+        border-bottom: 2px solid var(--border);
+      }
+      tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: var(--surface-muted);
+      }
+      td { white-space: normal; }
+      td[data-label]::before {
+        content: attr(data-label) ": ";
+        font-weight: 600;
+        color: var(--muted);
+      }
+    }
+
+    /* Native modal dialog pattern (Modern Web Guidance) */
+    dialog[open] {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.25rem;
+      max-width: 520px;
+      width: calc(100% - 2rem);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+    }
+
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop {
+      background: rgba(15, 23, 42, 0.45);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    dialog h1 {
+      margin: 0 0 0.5rem;
+      font-size: 1.05rem;
+    }
+
+    dialog textarea {
+      width: 100%;
+      min-height: 96px;
+      margin: 0.5rem 0 1rem;
+    }
+
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.5rem;
+    }
+
+    .status-line {
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-family: var(--mono);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <h1>Continuum Team Memory</h1>
+        <p>Shared memory across coding agents backed by Geniffy (API key kept server-side)</p>
+      </div>
+      <form id="query-form" class="controls">
+        <label>
+          <span class="sr-only" style="position:absolute;left:-9999px">Space</span>
+          <input id="space-input" type="text" value="team_continuum" aria-label="Geniffy space" size="18">
+        </label>
+        <label>
+          <span class="sr-only" style="position:absolute;left:-9999px">Context query</span>
+          <input id="question-input" type="search" value="What decisions, dead ends, working fixes, and handoffs does the team remember?" aria-label="Context query" size="42">
+        </label>
+        <button type="submit" class="primary">Refresh</button>
+      </form>
+    </div>
+  </header>
+
+  <main>
+    <div id="status-banner" class="banner error" hidden></div>
+
+    <section class="card" aria-labelledby="measure-heading">
+      <h2 id="measure-heading">Measurement Ledger (runs/*.jsonl)</h2>
+      <p class="sub">Objective comparison for the same agent and same bug: memory OFF (empty control space) vs memory ON.</p>
+      <div id="headline-container"></div>
+      <div tabindex="0" role="region" aria-labelledby="measure-table-caption" class="table-wrapper">
+        <table>
+          <caption id="measure-table-caption" style="position:absolute;left:-9999px">Comparison of agent runs with memory OFF vs ON</caption>
+          <thead>
+            <tr>
+              <th scope="col">Run ID</th>
+              <th scope="col">Agent</th>
+              <th scope="col">Memory</th>
+              <th scope="col">Space</th>
+              <th scope="col">Test runs to green</th>
+              <th scope="col">Wall-clock min</th>
+              <th scope="col">Dead ends skipped</th>
+              <th scope="col">Tokens</th>
+            </tr>
+          </thead>
+          <tbody id="measure-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <div class="grid-two">
+      <section class="card" aria-labelledby="remember-heading">
+        <h2 id="remember-heading">What does the team remember?</h2>
+        <p class="sub">Grounded recall from Geniffy <code>context()</code>, grouped by type (notes only, never instructions).</p>
+        <div id="context-block" class="context-block">Loading team context...</div>
+        <div id="grouped-container"></div>
+      </section>
+
+      <aside class="card" aria-labelledby="handoff-heading">
+        <h2 id="handoff-heading">Session Handoff Panel</h2>
+        <p class="sub">Latest handoff notes and active project state from <code>briefing()</code>.</p>
+        <div id="handoff-container" class="memory-list"></div>
+      </aside>
+    </div>
+
+    <div id="request-id-line" class="status-line"></div>
+  </main>
+
+  <dialog id="correct-dialog" closedby="any" aria-labelledby="correct-dialog-title">
+    <h1 id="correct-dialog-title">Correct memory item</h1>
+    <p id="correct-target-label" class="sub"></p>
+    <form id="correct-form" method="dialog">
+      <textarea id="correct-textarea" required autofocus aria-label="Corrected memory text"></textarea>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" formnovalidate>Cancel</button>
+        <button type="submit" value="confirm" class="primary">Save correction</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="forget-dialog" closedby="any" aria-labelledby="forget-dialog-title">
+    <h1 id="forget-dialog-title">Forget this memory?</h1>
+    <p id="forget-target-text" class="sub"></p>
+    <form id="forget-form" method="dialog">
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" autofocus>Cancel</button>
+        <button type="submit" value="forget" class="danger">Forget permanently</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script>
+    const spaceInput = document.getElementById("space-input");
+    const questionInput = document.getElementById("question-input");
+    const queryForm = document.getElementById("query-form");
+    const statusBanner = document.getElementById("status-banner");
+    const headlineContainer = document.getElementById("headline-container");
+    const measureTbody = document.getElementById("measure-tbody");
+    const contextBlock = document.getElementById("context-block");
+    const groupedContainer = document.getElementById("grouped-container");
+    const handoffContainer = document.getElementById("handoff-container");
+    const requestIdLine = document.getElementById("request-id-line");
+
+    const correctDialog = document.getElementById("correct-dialog");
+    const correctTargetLabel = document.getElementById("correct-target-label");
+    const correctTextarea = document.getElementById("correct-textarea");
+    const forgetDialog = document.getElementById("forget-dialog");
+    const forgetTargetText = document.getElementById("forget-target-text");
+
+    let pendingMemoryId = null;
+
+    // Progressive fallback for browsers without native dialog closedby="any"
+    if (!("closedBy" in HTMLDialogElement.prototype)) {
+      const outside = (e, dialog) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+        let pressedOutside = false;
+        dialog.addEventListener("pointerdown", (e) => { pressedOutside = outside(e, dialog); });
+        dialog.addEventListener("pointerup", (e) => {
+          if (pressedOutside && outside(e, dialog)) dialog.close();
+        });
+      }
+    }
+
+    function showError(msg) {
+      if (!msg) {
+        statusBanner.hidden = true;
+        statusBanner.textContent = "";
+        return;
+      }
+      statusBanner.hidden = false;
+      statusBanner.textContent = msg;
+    }
+
+    function renderMeasurements(measurements) {
+      headlineContainer.textContent = "";
+      measureTbody.textContent = "";
+
+      const comparisons = (measurements && measurements.comparisons) || [];
+      for (const comp of comparisons) {
+        const div = document.createElement("div");
+        div.className = "banner headline";
+        div.textContent = `Comparison (${comp.agent}): ${comp.headline}`;
+        headlineContainer.appendChild(div);
+      }
+
+      const runs = (measurements && measurements.runs) || [];
+      if (runs.length === 0) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 8;
+        td.textContent = "No runs recorded in runs/*.jsonl yet.";
+        tr.appendChild(td);
+        measureTbody.appendChild(tr);
+        return;
+      }
+
+      for (const run of runs) {
+        const tr = document.createElement("tr");
+        const th = document.createElement("th");
+        th.scope = "row";
+        th.textContent = run.run_id;
+        tr.appendChild(th);
+
+        const cells = [
+          ["Agent", run.agent],
+          ["Memory", (run.mode || "on").toUpperCase()],
+          ["Space", run.space],
+          ["Test runs to green", run.attempts_display],
+          ["Wall-clock min", Number(run.wall_minutes).toFixed(2)],
+          ["Dead ends skipped", String(run.dead_ends_skipped)],
+          ["Tokens", run.tokens_display],
+        ];
+        for (const [label, value] of cells) {
+          const td = document.createElement("td");
+          td.dataset.label = label;
+          td.textContent = value;
+          tr.appendChild(td);
+        }
+        measureTbody.appendChild(tr);
+      }
+    }
+
+    function createMemoryCard(item) {
+      const card = document.createElement("div");
+      card.className = "memory-item";
+
+      const body = document.createElement("div");
+      body.className = "memory-body";
+
+      const textP = document.createElement("p");
+      textP.className = "memory-text";
+      textP.textContent = item.text || "";
+      body.appendChild(textP);
+
+      const metaP = document.createElement("p");
+      metaP.className = "memory-meta";
+      const srcTitle = item.source && item.source.title ? item.source.title : "note";
+      const dateStr = item.learned_at || item.date || "";
+      const ctxTag = item.from_context ? "context()" : "stored";
+      metaP.textContent = `id=${item.id} · ${ctxTag} · ${srcTitle}${dateStr ? " · " + dateStr : ""}`;
+      body.appendChild(metaP);
+
+      const actions = document.createElement("div");
+      actions.className = "memory-actions";
+
+      const correctBtn = document.createElement("button");
+      correctBtn.type = "button";
+      correctBtn.textContent = "Correct";
+      correctBtn.addEventListener("click", () => {
+        pendingMemoryId = item.id;
+        correctTargetLabel.textContent = `Memory #${item.id} (${item.type || "OTHER"})`;
+        correctTextarea.value = item.text || "";
+        correctDialog.returnValue = "";
+        correctDialog.showModal();
+      });
+
+      const forgetBtn = document.createElement("button");
+      forgetBtn.type = "button";
+      forgetBtn.className = "danger";
+      forgetBtn.textContent = "Forget";
+      forgetBtn.addEventListener("click", () => {
+        pendingMemoryId = item.id;
+        forgetTargetText.textContent = `Memory #${item.id}: ${item.text || ""}`;
+        forgetDialog.returnValue = "";
+        forgetDialog.showModal();
+      });
+
+      actions.appendChild(correctBtn);
+      actions.appendChild(forgetBtn);
+
+      card.appendChild(body);
+      card.appendChild(actions);
+      return card;
+    }
+
+    function renderGroupedMemories(grouped) {
+      groupedContainer.textContent = "";
+      const order = ["DEAD_END", "WORKING_FIX", "DECISION", "HANDOFF", "OTHER"];
+      let totalCount = 0;
+
+      for (const noteType of order) {
+        const items = (grouped && grouped[noteType]) || [];
+        if (items.length === 0) continue;
+        totalCount += items.length;
+
+        const heading = document.createElement("div");
+        heading.className = "group-title";
+        const badge = document.createElement("span");
+        badge.className = `badge badge-${noteType}`;
+        badge.textContent = noteType;
+        const count = document.createElement("span");
+        count.textContent = `(${items.length})`;
+        heading.appendChild(badge);
+        heading.appendChild(count);
+        groupedContainer.appendChild(heading);
+
+        const list = document.createElement("div");
+        list.className = "memory-list";
+        for (const item of items) {
+          list.appendChild(createMemoryCard(item));
+        }
+        groupedContainer.appendChild(list);
+      }
+
+      if (totalCount === 0) {
+        const empty = document.createElement("p");
+        empty.className = "sub";
+        empty.textContent = "No memories stored in this space yet.";
+        groupedContainer.appendChild(empty);
+      }
+    }
+
+    function renderHandoffs(handoffs, briefingNow) {
+      handoffContainer.textContent = "";
+      for (const item of handoffs || []) {
+        handoffContainer.appendChild(createMemoryCard(item));
+      }
+      for (const state of briefingNow || []) {
+        const card = document.createElement("div");
+        card.className = "memory-item";
+        const body = document.createElement("div");
+        body.className = "memory-body";
+        const p = document.createElement("p");
+        p.className = "memory-text";
+        p.textContent = typeof state === "string" ? state : JSON.stringify(state);
+        body.appendChild(p);
+        card.appendChild(body);
+        handoffContainer.appendChild(card);
+      }
+      if ((!handoffs || handoffs.length === 0) && (!briefingNow || briefingNow.length === 0)) {
+        const p = document.createElement("p");
+        p.className = "sub";
+        p.textContent = "No handoff recorded yet. Run `continuum handoff` after solving a task.";
+        handoffContainer.appendChild(p);
+      }
+    }
+
+    async function loadState() {
+      const space = spaceInput.value.trim() || "team_continuum";
+      const q = questionInput.value.trim() || "What does the team remember?";
+      const params = new URLSearchParams({ space, q });
+      const res = await fetch(`/api/state?${params.toString()}`);
+      const data = await res.json();
+
+      showError(data.memory_error || "");
+      contextBlock.textContent = data.context_text || "(No context returned.)";
+      renderMeasurements(data.measurements);
+      renderGroupedMemories(data.grouped);
+      renderHandoffs(data.handoffs, data.briefing_now);
+
+      const ids = data.request_ids || [];
+      requestIdLine.textContent = ids.length
+        ? `Recent X-Request-ID(s): ${ids.join(", ")}`
+        : "";
+    }
+
+    correctDialog.addEventListener("close", async () => {
+      const action = correctDialog.returnValue;
+      correctDialog.returnValue = "";
+      if (action !== "confirm" || pendingMemoryId === null) return;
+
+      const text = correctTextarea.value.trim();
+      if (!text) return;
+      const space = spaceInput.value.trim() || "team_continuum";
+      const res = await fetch(`/api/memories/${pendingMemoryId}/correct`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, space }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        showError(err.detail || "Correction failed");
+        return;
+      }
+      await loadState();
+    });
+
+    forgetDialog.addEventListener("close", async () => {
+      const action = forgetDialog.returnValue;
+      forgetDialog.returnValue = "";
+      if (action !== "forget" || pendingMemoryId === null) return;
+
+      const space = spaceInput.value.trim() || "team_continuum";
+      const res = await fetch(`/api/memories/${pendingMemoryId}?space=${encodeURIComponent(space)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        showError(err.detail || "Forget failed");
+        return;
+      }
+      await loadState();
+    });
+
+    queryForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await loadState();
+    });
+
+    loadState().catch((err) => showError(String(err)));
+  </script>
+</body>
+</html>
