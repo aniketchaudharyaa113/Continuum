@@ -32,7 +32,55 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Required confirmation flag to erase and reinitialize the space.",
     )
+    parser.add_argument(
+        "--preserve-keys",
+        action="store_true",
+        help=(
+            "Delete all sources and memories individually instead of calling forget_space(), "
+            "preserving existing space-scoped API keys such as CONTINUUM_AGENT_B_KEY."
+        ),
+    )
     return parser
+
+
+def clear_space_preserving_keys(space: str) -> dict[str, int]:
+    """Delete all sources and memories in ``space`` without revoking scoped keys."""
+    target = memory._validate_space_name(space)
+    deleted_sources = 0
+    deleted_memories = 0
+
+    while True:
+        sources = memory.list_sources(limit=100, space=target)
+        if not sources:
+            break
+        progressed = False
+        for src in sources:
+            sid = src.get("source_id")
+            if sid:
+                memory.forget(source_id=str(sid), space=target)
+                deleted_sources += 1
+                progressed = True
+        if not progressed:
+            break
+
+    while True:
+        mems = memory.list_memories(limit=100, space=target)
+        if not mems:
+            break
+        progressed = False
+        for item in mems:
+            mid = item.get("id")
+            if mid is not None:
+                memory.forget(memory_id=int(mid), space=target)
+                deleted_memories += 1
+                progressed = True
+        if not progressed:
+            break
+
+    return {
+        "deleted_sources": deleted_sources,
+        "deleted_memories": deleted_memories,
+    }
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -46,7 +94,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     target = memory._validate_space_name(args.space)
-    erased = memory.forget_space(target)
+    if args.preserve_keys:
+        counts = clear_space_preserving_keys(target)
+        req_id = memory.last_request_id() or "-"
+    else:
+        erased = memory.forget_space(target)
+        counts = None
+        req_id = erased.get("request_id") or "-"
     brief = memory.recall(cue="initialization check", space=target, full=True)
     remaining = memory.list_memories(limit=20, space=target)
     if remaining:
@@ -57,9 +111,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     briefing_len = len(str((brief or {}).get("briefing") or "")) if isinstance(brief, dict) else 0
+    extra = (
+        f", deleted_sources={counts['deleted_sources']}, deleted_memories={counts['deleted_memories']}"
+        if counts is not None
+        else ""
+    )
     print(
         f"Reset complete for space={target!r}: "
-        f"erased_request_id={erased.get('request_id') or '-'}, "
+        f"erased_request_id={req_id}{extra}, "
         f"remaining_memories={len(remaining)}, briefing_chars={briefing_len}"
     )
     return 0

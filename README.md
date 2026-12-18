@@ -54,7 +54,8 @@ Full vertical capture: [docs/dashboard-full.png](docs/dashboard-full.png).
 | CLI brief & guard | Calls `memory.recall` & `memory.search_dead_ends` | `continuum brief`, `continuum guard` (`dead_end_skip` logging) | [`cli.py` (`_cmd_brief`, `_cmd_guard`)](cli.py#L484-L611) |
 | CLI record, handoff, test | Calls `memory.remember`, `memory.handoff`, `memory.correct_memory`, `memory.find_stale_decisions` | `continuum record`, `handoff`, `test`, `correct`, `stale`, `telemetry` | [`cli.py` (`_cmd_record`–`_cmd_telemetry`)](cli.py#L629-L953) |
 | FastAPI dashboard | Calls `memory.context`, `memory.list_memories`, `memory.recall`, `memory.correct_memory`, `memory.forget` | Server-side dashboard API backing [`dashboard/index.html`](dashboard/index.html) | [`dashboard/app.py`](dashboard/app.py#L84-L185) |
-| Team setup & reset | Calls `memory.create_scoped_key`, `memory.verify_scoped_key_scope`, `memory.forget_space` | Provision `CONTINUUM_AGENT_B_KEY` / reset `team_continuum` cleanly | [`scripts/setup_team.py`](scripts/setup_team.py#L68-L142) & [`scripts/reset_space.py`](scripts/reset_space.py#L38-L69) |
+| Team setup & reset | Calls `memory.create_scoped_key`, `memory.verify_scoped_key_scope`, `memory.forget_space`, `memory.forget` | Provision `CONTINUUM_AGENT_B_KEY`, reset `team_continuum` cleanly (with `--preserve-keys` when keeping scoped keys) | [`scripts/setup_team.py`](scripts/setup_team.py#L68-L142) & [`scripts/reset_space.py`](scripts/reset_space.py#L30-L115) |
+| Reproducible A/B harness | Calls `memory.forget`, `memory.remember`, `memory.handoff`, `memory.verify_scoped_key_scope`, `continuum` CLI | Run isolated OpenCode control (`off`) vs treatment (`on`) trials & replay `learning_run` baseline | [`scripts/run_ab.py`](scripts/run_ab.py#L1-L340) |
 
 ---
 
@@ -140,17 +141,22 @@ All metrics in [`results.md`](results.md) are generated automatically by [`measu
    .venv/bin/python scripts/setup_team.py --verify-env --space team_continuum
    ```
    Remember to turn ON **"Approve before agents use them"** at [geniffy.com/app/skills/review](https://geniffy.com/app/skills/review).
-3. **Retrieve & Continue (Run 3x Control `memory OFF` vs 3x Treatment `memory ON` once OpenCode quota is available)**:
-   Use one pinned OpenCode model and the same prompt across 3 isolated trials of Control (`CONTINUUM_MODE=off`, disposable empty space `continuum_control_<n>`, `unset CONTINUUM_AGENT_B_KEY`) and 3 trials of Treatment (`CONTINUUM_MODE=on`, `CONTINUUM_SPACE=team_continuum`, `CONTINUUM_AGENT_B_KEY` set + `CONTINUUM_REQUIRE_AGENT_B_KEY=1`):
+3. **Retrieve & Continue (Reproducible 3x Control `memory OFF` vs 3x Treatment `memory ON` via [`scripts/run_ab.py`](scripts/run_ab.py))**:
+   Use one pinned OpenCode model and the identical prompt inside [`scripts/run_ab.py`](scripts/run_ab.py) across 3 isolated trials of Control (`--mode off`, disposable empty space `continuum_control_<run_id>`, `CONTINUUM_AGENT_B_KEY` unset) and 3 isolated trials of Treatment (`--mode on`, `CONTINUUM_SPACE=team_continuum`, `CONTINUUM_AGENT_B_KEY` set + `CONTINUUM_REQUIRE_AGENT_B_KEY=1`). Pass `--restore-from runs/learning_run.jsonl` before each memory-ON trial so `team_continuum` is cleared with `--preserve-keys` (keeping `CONTINUUM_AGENT_B_KEY` intact) and restored to the exact 5 learned notes from `learning_run`:
    ```bash
-   # Inside each clean copy of demo/buggy-app + AGENTS.md (baseline committed):
-   continuum start --run-id control_off_1 --agent opencode --mode off --space continuum_control_1
-   opencode run --standalone --auto -m <pinned-opencode-model> --format json "<identical-prompt>"
-   opencode session export <session_id> > /tmp/export.json
-   continuum telemetry --run-id control_off_1 --agent opencode --mode off --role control \
-     --model <pinned-opencode-model> --opencode-export /tmp/export.json --session-id <session_id>
+   set -a; . ./.env; set +a
+   git checkout -- demo/buggy-app
 
-   # Repeat 3x with CONTINUUM_MODE=on, CONTINUUM_SPACE=team_continuum, CONTINUUM_REQUIRE_AGENT_B_KEY=1
-   # (memory_on_1..3), then regenerate results.md automatically:
+   # 3x Control trials (memory OFF, isolated disposable spaces):
+   for i in 1 2 3; do
+     .venv/bin/python scripts/run_ab.py --run-id "control_off_${i}" --mode off --model google/gemini-3.6-flash --timeout 900
+   done
+
+   # 3x Treatment trials (memory ON, restoring team_continuum to learning_run before EACH trial):
+   for i in 1 2 3; do
+     .venv/bin/python scripts/run_ab.py --run-id "memory_on_${i}" --mode on --model google/gemini-3.6-flash --timeout 900 --restore-from runs/learning_run.jsonl
+   done
+
+   # Regenerate results.md automatically from runs/*.jsonl:
    .venv/bin/python measure.py
    ```
