@@ -522,8 +522,8 @@
       const minSaved = Number(c.minutes_saved || 0);
       kpiSkipped.textContent = String(skippedTotal);
       kpiSkippedSub.textContent = skippedMedian > 0
-        ? `Median ${skippedMedian} skipped per ON trial`
-        : "Read directly from runs/*.jsonl";
+        ? `Median ${skippedMedian} · explicit guard dead_end_skip events`
+        : "Explicit guard dead_end_skip events";
       kpiMinutes.textContent = `${minSaved.toFixed(2)} min`;
       kpiMinutesSub.textContent = c.headline || "Control OFF vs Memory ON";
       kpiAttempts.textContent = c.fewer_attempts !== null && c.fewer_attempts !== undefined
@@ -544,7 +544,10 @@
         const div = document.createElement("div");
         div.className = "banner headline";
         const tag = comp.model ? `${comp.agent} (${comp.model})` : comp.agent;
-        div.textContent = `Comparison (${tag}): ${comp.headline}`;
+        const offComp = comp.off && comp.off.completion_display ? comp.off.completion_display : "";
+        const onComp = comp.on && comp.on.completion_display ? comp.on.completion_display : "";
+        const compTag = offComp && onComp ? ` · Completion: control ${offComp}, memory ON ${onComp} (medians for finished runs only)` : "";
+        div.textContent = `Comparison (${tag}): ${comp.headline}${compTag}`;
         headlineContainer.appendChild(div);
       }
 

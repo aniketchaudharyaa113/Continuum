@@ -136,3 +136,58 @@ def test_measure_three_trials_median_range_dead_ends_and_results_md(tmp_path: Pa
     assert "learning run" in md
     assert "3 (range 2-4)" in md
     assert "2 fewer attempts (median)" in md
+
+
+def test_measure_dnf_completion_and_explicit_guard_skips_only(tmp_path: Path) -> None:
+    _write_jsonl(
+        tmp_path / "00_learning.jsonl",
+        [
+            {"event": "run_start", "run_id": "learning_run", "role": "learning", "agent": "antigravity", "mode": "on", "epoch_s": 100.0},
+            {"event": "record", "run_id": "learning_run", "role": "learning", "agent": "antigravity", "mode": "on", "note_type": "DEAD_END", "note": "cache/store.py expires_at fails SLA", "dead_end_files": ["cache/store.py"], "epoch_s": 120.0},
+            {"event": "test", "run_id": "learning_run", "role": "learning", "agent": "antigravity", "mode": "on", "attempt": 1, "passed": True, "epoch_s": 150.0},
+        ],
+    )
+    _write_jsonl(
+        tmp_path / "control_ok.jsonl",
+        [
+            {"event": "run_start", "run_id": "control_ok", "role": "control", "agent": "opencode", "mode": "off", "epoch_s": 200.0},
+            {"event": "test", "run_id": "control_ok", "agent": "opencode", "mode": "off", "attempt": 1, "passed": False, "epoch_s": 210.0},
+            {"event": "test", "run_id": "control_ok", "agent": "opencode", "mode": "off", "attempt": 2, "passed": True, "epoch_s": 320.0},
+            {"event": "telemetry", "run_id": "control_ok", "agent": "opencode", "mode": "off", "tokens": 1000, "files_read_count": 4, "epoch_s": 325.0},
+        ],
+    )
+    _write_jsonl(
+        tmp_path / "control_dnf.jsonl",
+        [
+            {"event": "run_start", "run_id": "control_dnf", "role": "control", "agent": "opencode", "mode": "off", "epoch_s": 400.0},
+            {"event": "test", "run_id": "control_dnf", "agent": "opencode", "mode": "off", "attempt": 1, "passed": False, "changed_files": ["audit.py"], "epoch_s": 450.0},
+            {"event": "record", "run_id": "control_dnf", "agent": "opencode", "mode": "off", "note_type": "DEAD_END", "note": "audit.py own attempt failed", "dead_end_files": ["audit.py"], "epoch_s": 460.0},
+            {"event": "telemetry", "run_id": "control_dnf", "agent": "opencode", "mode": "off", "tokens": 9000, "files_read_count": 12, "epoch_s": 1000.0},
+            {"event": "outcome", "run_id": "control_dnf", "agent": "opencode", "mode": "off", "status": "dnf", "reason": "did not finish within 600s", "epoch_s": 1000.1},
+        ],
+    )
+    _write_jsonl(
+        tmp_path / "memory_on.jsonl",
+        [
+            {"event": "run_start", "run_id": "memory_on", "role": "memory_on", "agent": "opencode", "mode": "on", "epoch_s": 1100.0},
+            {"event": "brief", "run_id": "memory_on", "agent": "opencode", "mode": "on", "surfaced_dead_ends": ["cache/store.py expires_at fails SLA", "ROUND_HALF_UP fails reconciliation"], "epoch_s": 1102.0},
+            {"event": "dead_end_skip", "run_id": "memory_on", "agent": "opencode", "mode": "on", "skipped": True, "epoch_s": 1105.0},
+            {"event": "test", "run_id": "memory_on", "agent": "opencode", "mode": "on", "attempt": 1, "passed": True, "epoch_s": 1160.0},
+        ],
+    )
+
+    runs = measure.load_runs(tmp_path)
+    dnf = next(r for r in runs if r.run_id == "control_dnf")
+    assert dnf.outcome == "dnf"
+    assert dnf.attempts_display == "did not finish within 600s"
+    assert dnf.known_dead_ends_reattempted == 0
+
+    mem_on = next(r for r in runs if r.run_id == "memory_on")
+    assert mem_on.dead_ends_skipped == 1
+
+    comp = measure.compare_runs(runs)[0]
+    assert comp.off_stats.trial_count == 2
+    assert comp.off_stats.finished_count == 1
+    assert comp.off_stats.completion_display == "1/2 finished"
+    assert comp.off_stats.wall_minutes_median == 2.0
+    assert comp.off_stats.tokens_median == 1000.0

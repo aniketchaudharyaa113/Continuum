@@ -44,6 +44,8 @@ class RunSummary:
     tokens: Optional[int]
     ledger_path: str
     surfaced_dead_end_notes: List[str] = field(default_factory=list)
+    outcome: str = "passed"  # "passed" | "dnf" | "failed"
+    outcome_reason: Optional[str] = None
 
     @property
     def tokens_display(self) -> str:
@@ -57,6 +59,8 @@ class RunSummary:
     def attempts_display(self) -> str:
         if self.attempts_to_green is not None:
             return str(self.attempts_to_green)
+        if self.outcome == "dnf":
+            return self.outcome_reason or "did not finish within 600s"
         if self.total_test_runs == 0:
             return "no tests run"
         return f"did not pass ({self.total_test_runs})"
@@ -66,24 +70,29 @@ class RunSummary:
 class GroupStats:
     role_label: str
     trial_count: int
+    finished_count: int
     attempts_median: Optional[float]
     attempts_min: Optional[int]
     attempts_max: Optional[int]
-    wall_minutes_median: float
-    wall_minutes_min: float
-    wall_minutes_max: float
-    reattempted_median: float
-    reattempted_min: int
-    reattempted_max: int
-    skipped_median: float
-    skipped_min: int
-    skipped_max: int
+    wall_minutes_median: Optional[float]
+    wall_minutes_min: Optional[float]
+    wall_minutes_max: Optional[float]
+    reattempted_median: Optional[float]
+    reattempted_min: Optional[int]
+    reattempted_max: Optional[int]
+    skipped_median: Optional[float]
+    skipped_min: Optional[int]
+    skipped_max: Optional[int]
     files_read_median: Optional[float]
     files_read_min: Optional[int]
     files_read_max: Optional[int]
     tokens_median: Optional[float]
     tokens_min: Optional[int]
     tokens_max: Optional[int]
+
+    @property
+    def completion_display(self) -> str:
+        return f"{self.finished_count}/{self.trial_count} finished"
 
     def format_metric(
         self,
@@ -102,7 +111,7 @@ class GroupStats:
             m_str = f"{med:.{decimals}f}"
             lo_str = f"{float(lo):.{decimals}f}"
             hi_str = f"{float(hi):.{decimals}f}"
-        if self.trial_count <= 1 or lo_str == hi_str:
+        if self.finished_count <= 1 or lo_str == hi_str:
             return m_str
         return f"{m_str} (range {lo_str}-{hi_str})"
 
@@ -232,10 +241,19 @@ def _load_events(path: Path) -> List[Dict[str, Any]]:
 
 
 def collect_recorded_dead_ends(paths: Sequence[Path]) -> List[RecordedDeadEnd]:
-    """Extract recorded DEAD_END signatures across ledger files."""
+    """Extract recorded DEAD_END signatures from learning-run ledgers (or all if none tagged)."""
+    learning_paths: List[Path] = []
+    for p in paths:
+        evs = _load_events(p)
+        if any(str(ev.get("role") or "").strip().lower() in ("learning", "learning_run") for ev in evs) or (
+            "learning" in p.stem.lower()
+        ):
+            learning_paths.append(p)
+    source_paths = learning_paths or list(paths)
+
     dead_ends: List[RecordedDeadEnd] = []
     seen_notes: set[str] = set()
-    for p in paths:
+    for p in source_paths:
         for ev in _load_events(p):
             if ev.get("event") == "record" and str(ev.get("note_type") or "").upper() == "DEAD_END":
                 note = str(ev.get("note") or "").strip()
@@ -364,17 +382,17 @@ def summarize_run(
         if ev.get("event") == "dead_end_skip"
         or (ev.get("event") == "guard" and ev.get("skipped") is True)
     )
+    # Count only explicit dead_end_skip events logged by `continuum guard` before an edit.
+    dead_ends_skipped = skip_events
 
-    if mode == "on" and role != "learning" and dead_ends and surfaced_notes:
-        skipped_count = 0
-        for idx, de in enumerate(dead_ends):
-            if idx in reattempted_indices:
-                continue
-            if any(_note_matches_dead_end(sn, de) for sn in surfaced_notes):
-                skipped_count += 1
-        dead_ends_skipped = max(skipped_count, skip_events)
-    else:
-        dead_ends_skipped = skip_events
+    outcome = "passed" if attempts_to_green is not None else "failed"
+    outcome_reason: Optional[str] = None
+    if attempts_to_green is None:
+        for ev in events:
+            if ev.get("event") == "outcome" and str(ev.get("status") or "").strip().lower() == "dnf":
+                outcome = "dnf"
+                outcome_reason = str(ev.get("reason") or "did not finish within 600s").strip()
+                break
 
     token_values = [
         int(ev["tokens"])
@@ -417,6 +435,8 @@ def summarize_run(
         tokens=tokens,
         ledger_path=str(path),
         surfaced_dead_end_notes=surfaced_notes,
+        outcome=outcome,
+        outcome_reason=outcome_reason,
     )
 
 
@@ -437,28 +457,30 @@ def load_runs(runs_dir: Optional[Path] = None) -> List[RunSummary]:
 
 
 def _compute_group_stats(role_label: str, group: List[RunSummary]) -> GroupStats:
-    attempts = [r.attempts_to_green for r in group if r.attempts_to_green is not None]
-    walls = [r.wall_minutes for r in group]
-    reatt = [r.known_dead_ends_reattempted for r in group]
-    skips = [r.dead_ends_skipped for r in group]
-    f_reads = [r.files_read for r in group if r.files_read is not None]
-    toks = [r.tokens for r in group if r.tokens is not None]
+    finished = [r for r in group if r.passed]
+    attempts = [r.attempts_to_green for r in finished if r.attempts_to_green is not None]
+    walls = [r.wall_minutes for r in finished]
+    reatt = [r.known_dead_ends_reattempted for r in finished]
+    skips = [r.dead_ends_skipped for r in finished]
+    f_reads = [r.files_read for r in finished if r.files_read is not None]
+    toks = [r.tokens for r in finished if r.tokens is not None]
 
     return GroupStats(
         role_label=role_label,
         trial_count=len(group),
+        finished_count=len(finished),
         attempts_median=float(statistics.median(attempts)) if attempts else None,
         attempts_min=min(attempts) if attempts else None,
         attempts_max=max(attempts) if attempts else None,
-        wall_minutes_median=round(float(statistics.median(walls)), 3) if walls else 0.0,
-        wall_minutes_min=round(min(walls), 3) if walls else 0.0,
-        wall_minutes_max=round(max(walls), 3) if walls else 0.0,
-        reattempted_median=float(statistics.median(reatt)) if reatt else 0.0,
-        reattempted_min=min(reatt) if reatt else 0,
-        reattempted_max=max(reatt) if reatt else 0,
-        skipped_median=float(statistics.median(skips)) if skips else 0.0,
-        skipped_min=min(skips) if skips else 0,
-        skipped_max=max(skips) if skips else 0,
+        wall_minutes_median=round(float(statistics.median(walls)), 3) if walls else None,
+        wall_minutes_min=round(min(walls), 3) if walls else None,
+        wall_minutes_max=round(max(walls), 3) if walls else None,
+        reattempted_median=float(statistics.median(reatt)) if reatt else None,
+        reattempted_min=min(reatt) if reatt else None,
+        reattempted_max=max(reatt) if reatt else None,
+        skipped_median=float(statistics.median(skips)) if skips else None,
+        skipped_min=min(skips) if skips else None,
+        skipped_max=max(skips) if skips else None,
         files_read_median=float(statistics.median(f_reads)) if f_reads else None,
         files_read_min=min(f_reads) if f_reads else None,
         files_read_max=max(f_reads) if f_reads else None,
@@ -493,7 +515,10 @@ def compare_runs(runs: List[RunSummary]) -> List[AgentComparison]:
         fewer: Optional[float] = None
         if off_stats.attempts_median is not None and on_stats.attempts_median is not None:
             fewer = round(off_stats.attempts_median - on_stats.attempts_median, 3)
-        saved = round(off_stats.wall_minutes_median - on_stats.wall_minutes_median, 3)
+        if off_stats.wall_minutes_median is not None and on_stats.wall_minutes_median is not None:
+            saved = round(off_stats.wall_minutes_median - on_stats.wall_minutes_median, 3)
+        else:
+            saved = 0.0
         model = next((r.model for r in (*off_list, *on_list) if r.model), None)
 
         comparisons.append(
@@ -508,7 +533,7 @@ def compare_runs(runs: List[RunSummary]) -> List[AgentComparison]:
                 on_stats=on_stats,
                 fewer_attempts=fewer,
                 minutes_saved=saved,
-                dead_ends_skipped_on=int(round(on_stats.skipped_median)),
+                dead_ends_skipped_on=int(round(on_stats.skipped_median or 0.0)),
             )
         )
     return comparisons
@@ -560,6 +585,7 @@ def format_results_markdown(runs: List[RunSummary]) -> str:
                     model_tag,
                     label,
                     str(st.trial_count),
+                    st.completion_display,
                     st.format_metric(st.attempts_median, st.attempts_min, st.attempts_max, decimals=0),
                     st.format_metric(st.wall_minutes_median, st.wall_minutes_min, st.wall_minutes_max, decimals=2),
                     st.format_metric(st.reattempted_median, st.reattempted_min, st.reattempted_max, decimals=0),
@@ -574,6 +600,7 @@ def format_results_markdown(runs: List[RunSummary]) -> str:
                     "Model",
                     "Condition",
                     "Trials",
+                    "Completion",
                     "Test runs to green",
                     "Wall-clock min",
                     "Dead ends re-attempted",
@@ -586,7 +613,15 @@ def format_results_markdown(runs: List[RunSummary]) -> str:
         )
         lines.append("")
         for c in comparisons:
+            on_skips = [r.dead_ends_skipped for r in c.on_runs if r.passed]
+            skip_sum = sum(on_skips)
+            skip_expr = "+".join(str(x) for x in on_skips)
             lines.append(f"**Headline ({c.agent}):** {c.headline}")
+            lines.append("")
+            lines.append(
+                f"_Medians and ranges are computed over finished runs only; runs that did not finish within 600s (DNF) are included in `Trials` and `Completion`. "
+                f"`Dead ends skipped` counts explicit `dead_end_skip` events logged by `continuum guard` before an edit (memory ON total: {skip_sum} = {skip_expr})._"
+            )
         lines.append("")
 
     learning_runs = [r for r in runs if r.role == "learning"]
@@ -686,6 +721,7 @@ def format_report(runs: List[RunSummary]) -> str:
                     c.model or "-",
                     label,
                     str(st.trial_count),
+                    st.completion_display,
                     st.format_metric(st.attempts_median, st.attempts_min, st.attempts_max, decimals=0),
                     st.format_metric(st.wall_minutes_median, st.wall_minutes_min, st.wall_minutes_max, decimals=2),
                     st.format_metric(st.reattempted_median, st.reattempted_min, st.reattempted_max, decimals=0),
@@ -693,7 +729,7 @@ def format_report(runs: List[RunSummary]) -> str:
                     st.format_metric(st.files_read_median, st.files_read_min, st.files_read_max, decimals=0),
                     st.format_metric(st.tokens_median, st.tokens_min, st.tokens_max, decimals=0),
                 ])
-        sections.append("=== Continuum Measurement: Same Agent, Memory OFF vs Memory ON (Median & Range) ===")
+        sections.append("=== Continuum Measurement: Same Agent, Memory OFF vs Memory ON (Finished-Run Medians & Completion) ===")
         sections.append(
             _render_table(
                 [
@@ -701,6 +737,7 @@ def format_report(runs: List[RunSummary]) -> str:
                     "Model",
                     "Condition",
                     "Trials",
+                    "Completion",
                     "Test runs to green",
                     "Wall-clock min",
                     "Dead ends re-attempted",
@@ -712,7 +749,12 @@ def format_report(runs: List[RunSummary]) -> str:
             )
         )
         for c in comparisons:
+            on_skips = [r.dead_ends_skipped for r in c.on_runs if r.passed]
             sections.append(f"Headline ({c.agent}): {c.headline}")
+            sections.append(
+                f"Note: Medians/ranges cover finished runs only; DNF runs included in Completion. "
+                f"Dead ends skipped = explicit continuum guard dead_end_skip events (ON total: {sum(on_skips)} = {'+'.join(str(x) for x in on_skips)})."
+            )
     else:
         sections.append("No paired memory OFF vs memory ON runs for the same agent yet.")
 
@@ -778,6 +820,8 @@ def get_measurement_payload(runs_dir: Optional[Path] = None) -> Dict[str, Any]:
                 "tokens": r.tokens,
                 "tokens_display": r.tokens_display,
                 "passed": r.passed,
+                "outcome": r.outcome,
+                "outcome_reason": r.outcome_reason,
             }
             for r in runs
         ],
@@ -796,6 +840,8 @@ def get_measurement_payload(runs_dir: Optional[Path] = None) -> Dict[str, Any]:
                 "off": {
                     "run_id": c.off_run.run_id,
                     "trials": c.off_stats.trial_count,
+                    "finished": c.off_stats.finished_count,
+                    "completion_display": c.off_stats.completion_display,
                     "attempts_display": c.off_stats.format_metric(
                         c.off_stats.attempts_median, c.off_stats.attempts_min, c.off_stats.attempts_max, decimals=0
                     ),
@@ -812,7 +858,7 @@ def get_measurement_payload(runs_dir: Optional[Path] = None) -> Dict[str, Any]:
                         c.off_stats.reattempted_max,
                         decimals=0,
                     ),
-                    "dead_ends_skipped": int(round(c.off_stats.skipped_median)),
+                    "dead_ends_skipped": int(round(c.off_stats.skipped_median or 0.0)),
                     "dead_ends_skipped_display": c.off_stats.format_metric(
                         c.off_stats.skipped_median, c.off_stats.skipped_min, c.off_stats.skipped_max, decimals=0
                     ),
@@ -829,6 +875,8 @@ def get_measurement_payload(runs_dir: Optional[Path] = None) -> Dict[str, Any]:
                 "on": {
                     "run_id": c.on_run.run_id,
                     "trials": c.on_stats.trial_count,
+                    "finished": c.on_stats.finished_count,
+                    "completion_display": c.on_stats.completion_display,
                     "attempts_display": c.on_stats.format_metric(
                         c.on_stats.attempts_median, c.on_stats.attempts_min, c.on_stats.attempts_max, decimals=0
                     ),
@@ -845,7 +893,7 @@ def get_measurement_payload(runs_dir: Optional[Path] = None) -> Dict[str, Any]:
                         c.on_stats.reattempted_max,
                         decimals=0,
                     ),
-                    "dead_ends_skipped": int(round(c.on_stats.skipped_median)),
+                    "dead_ends_skipped": int(round(c.on_stats.skipped_median or 0.0)),
                     "dead_ends_skipped_display": c.on_stats.format_metric(
                         c.on_stats.skipped_median, c.on_stats.skipped_min, c.on_stats.skipped_max, decimals=0
                     ),

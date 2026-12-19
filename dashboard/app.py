@@ -56,8 +56,11 @@ def _compute_live_counters(measurements: Dict[str, Any]) -> Dict[str, Any]:
         return {
             "dead_ends_skipped_total": dead_ends_skipped,
             "dead_ends_skipped_median": median_skipped,
+            "dead_ends_skipped_note": "Explicit continuum guard dead_end_skip events",
             "minutes_saved": round(minutes_saved, 2),
             "fewer_attempts": fewer_attempts,
+            "off_completion": (primary.get("off") or {}).get("completion_display", ""),
+            "on_completion": (primary.get("on") or {}).get("completion_display", ""),
             "headline": primary.get("headline", ""),
             "agent": primary.get("agent", ""),
             "model": primary.get("model"),
