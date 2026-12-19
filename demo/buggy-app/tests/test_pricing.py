@@ -11,7 +11,7 @@ def test_post_window_seat_renewal_quote(seeded_service: PricingService, clock) -
     total = seeded_service.quote(
         QuoteRequest(
             account_id="acct-acme",
-            amount=Decimal("20.00"),
+            amount=Decimal("5.50"),
             from_currency="USD",
             to_currency="EUR",
             region="us-wa",
@@ -19,7 +19,7 @@ def test_post_window_seat_renewal_quote(seeded_service: PricingService, clock) -
         )
     ).total_amount
 
-    assert total == Decimal("18.62")
+    assert total == Decimal("5.11")
 
 
 def test_growth_tier_overage_quote(seeded_service: PricingService, clock) -> None:

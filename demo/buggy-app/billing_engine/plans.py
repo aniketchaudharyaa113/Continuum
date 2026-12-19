@@ -39,7 +39,7 @@ ENTERPRISE_CATALOG: Tuple[CatalogPlan, ...] = (
     CatalogPlan(
         sku="addon-seat-tx",
         account_id="acct-acme",
-        unit_rate=Decimal("10.00"),
+        unit_rate=Decimal("2.75"),
         units=2,
         from_currency="USD",
         to_currency="EUR",

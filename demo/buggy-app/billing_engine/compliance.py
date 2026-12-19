@@ -41,6 +41,15 @@ class ComplianceNotice:
     reverse_charge_eligible: bool
     filing_cadence_days: int
 
+    def to_audit_metadata(self) -> Dict[str, Any]:
+        return {
+            "scheme": STATUTORY_SCHEMES.get(self.reporting_territory, "STANDARD"),
+            "filing_cadence_days": self.filing_cadence_days,
+            "region": self.reporting_territory,
+            "vat_required": self.requires_vat_id,
+            "reverse_charge": self.reverse_charge_eligible,
+        }
+
 
 def resolve_reporting_territory(region: str) -> str:
     """Resolve the statutory tax-reporting territory used for audit filings."""
@@ -55,15 +64,7 @@ def requires_vat_registration(region: str) -> bool:
 
 def build_compliance_metadata(region: str, *, tax_exempt: bool = False) -> Dict[str, Any]:
     """Return statutory reporting metadata for audit logs and tax filings."""
-    territory = resolve_reporting_territory(region)
-    vat_needed = territory in VAT_REQUIRED_BLOCS
-    return {
-        "scheme": STATUTORY_SCHEMES.get(territory, "STANDARD"),
-        "filing_cadence_days": FILING_CADENCE_DAYS.get(territory, 30),
-        "region": territory,
-        "vat_required": vat_needed,
-        "reverse_charge": vat_needed and bool(tax_exempt),
-    }
+    return check_jurisdiction_compliance(region, tax_exempt=tax_exempt).to_audit_metadata()
 
 
 def check_jurisdiction_compliance(
