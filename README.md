@@ -7,7 +7,7 @@
 Coding agents wake up amnesiac on every session and across every tool.
 
 When Agent A spends time ruling out tempting red herrings on a multi-file bug, switches sessions, or hands off work to a teammate using another tool (OpenCode, Claude Code, Cursor, or Antigravity):
-- The next agent **re-attempts wrong fixes** or masks symptoms in the wrong layer, runs failing tests repeatedly, and burns wall-clock time and tokens.
+- The next agent **re-attempts wrong fixes**, masks symptoms in the wrong layer, or even rewrites tests, burning wall-clock time and tokens.
 - Architectural decisions and session handoffs stay trapped in a single chat transcript instead of following the codebase.
 - Self-reported "memory helped" claims aren't backed by objective test runs or working-tree diff hashes.
 
@@ -30,16 +30,18 @@ Continuum puts one shared Geniffy project space (`team_continuum`) behind a univ
 
 ## Observed Results (Verbatim from `results.md`)
 
-All metrics below are computed automatically by [`measure.py`](measure.py) from `runs/*.jsonl` (no fabricated or estimated metrics). Pinned model across all Redesign #1 trials: `google/gemini-3.5-flash-lite` (selected via multi-turn tool-use smoke test in 4.3s; 600s hard timeout per trial).
+All metrics below are computed automatically by [`measure.py`](measure.py) from `runs/*.jsonl` (no fabricated or estimated metrics). Pinned model across all Redesign #1 trials: `google/gemini-3.5-flash-lite` (selected via multi-turn tool-use smoke test in 4.3s; 600s hard limit per trial).
 
 ### A/B Summary (Same Agent & Model, Median and Range)
 
-| Agent | Model | Condition | Trials | Test runs to green | Wall-clock min | Dead ends re-attempted | Dead ends skipped | Files read | Tokens |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| opencode | google/gemini-3.5-flash-lite | control, memory OFF | 1 | 4 | 4.11 | 0 | 0 | 12 | 105561 |
-| opencode | google/gemini-3.5-flash-lite | memory ON | 3 | 2 | 0.89 (range 0.57-3.88) | 0 | 2 (range 2-4) | 6 (range 3-15) | 64088 (range 36925-160303) |
+| Agent | Model | Condition | Trials | Completion | Test runs to green | Wall-clock min | Dead ends re-attempted | Dead ends skipped | Files read | Tokens |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| opencode | google/gemini-3.5-flash-lite | control, memory OFF | 5 | 2/5 finished | 3.5 (range 3-4) | 5.38 (range 4.11-6.64) | 0 | 3 (range 0-6) | 15 (range 12-18) | 135255.5 (range 105561-164950) |
+| opencode | google/gemini-3.5-flash-lite | memory ON | 3 | 3/3 finished | 2 | 0.89 (range 0.57-3.88) | 0 | 2 (range 1-4) | 6 (range 3-15) | 64088 (range 36925-160303) |
 
-**Headline (opencode):** 2 fewer attempts (median), 3.22 minutes saved (median) — **preliminary (n=1 control vs n=3 memory ON)**
+**Headline (opencode):** 1.5 fewer attempts (median), 4.49 minutes saved (median) — finished-run medians (`preliminary`: `2/5` control finished vs `3/3` memory ON finished)
+
+_Medians and ranges are computed over finished runs only; runs that did not finish within 600s (DNF) are included in `Trials` and `Completion`. `Dead ends skipped` counts explicit `dead_end_skip` events logged by `continuum guard` before an edit (memory ON total: 7 = 4+1+2)._
 
 ### Learning Run (Agent A, Empty Space -> Populates `team_continuum`)
 
@@ -53,22 +55,25 @@ All metrics below are computed automatically by [`measure.py`](measure.py) from 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | learning_run | antigravity | - | learning run | team_continuum | 4 | 0.79 | 0 | 0 | not measured | not measured |
 | control_r1_1 | opencode | google/gemini-3.5-flash-lite | control, memory OFF | continuum_control_control_r1_1 | 4 | 4.11 | 0 | 0 | 12 | 105561 |
+| control_r1_2 | opencode | google/gemini-3.5-flash-lite | control, memory OFF | continuum_control_control_r1_2 | did not finish within 600s | 10.01 | 0 | 0 | 16 | 184838 |
+| control_r1_3 | opencode | google/gemini-3.5-flash-lite | control, memory OFF | continuum_control_control_r1_3 | did not finish within 600s | 10.01 | 0 | 0 | 34 | 247536 |
 | memory_on_1 | opencode | google/gemini-3.5-flash-lite | memory ON | team_continuum | 2 | 0.89 | 0 | 4 | 6 | 64088 |
-| memory_on_2 | opencode | google/gemini-3.5-flash-lite | memory ON | team_continuum | 2 | 0.57 | 0 | 2 | 3 | 36925 |
+| memory_on_2 | opencode | google/gemini-3.5-flash-lite | memory ON | team_continuum | 2 | 0.57 | 0 | 1 | 3 | 36925 |
 | memory_on_3 | opencode | google/gemini-3.5-flash-lite | memory ON | team_continuum | 2 | 3.88 | 0 | 2 | 15 | 160303 |
+| control_r1_4 | opencode | google/gemini-3.5-flash-lite | control, memory OFF | continuum_control_control_r1_4 | 3 | 6.64 | 0 | 6 | 18 | 164950 |
+| control_r1_5 | opencode | google/gemini-3.5-flash-lite | control, memory OFF | continuum_control_control_r1_5 | did not finish within 600s (stalled 592s on turn 6) | 10.01 | 0 | 0 | 2 | 20092 |
 
 ### Key Qualitative & Honesty Notes
 
-- **Preliminary sample size on control (`n=1`):** Control has `n=1` valid trial (`control_r1_1`) and memory ON has `n=3` valid trials (`memory_on_1..3`), so the headline comparison is **preliminary (n=1 control vs n=3 memory ON)**.
-- **Root fix vs symptom-masking hack:** All 3 memory-ON trials (`memory_on_1..3`) applied the exact 1-line root fix in `billing_engine/compliance.py` (`"region"` -> `"reporting_territory"`). By contrast, `control_r1_1` never opened `audit.py` or `compliance.py` and masked the symptom by removing intermediate discount rounding in `billing_engine/service.py` so the colliding `us-tx` cache entry accidentally landed on `5.11`/`4.39`.
-- **Dead ends skipped & telemetry:** Across `memory_on_1..3`, `continuum guard` logged **7 raw `dead_end_skip` events** (4 in `memory_on_1`, 1 in `memory_on_2`, 2 in `memory_on_3`), and `measure.py` / the dashboard count **8 total dead ends skipped** (median `2`, range `2-4`, since `memory_on_2` surfaced both dead ends in `brief` and avoided both). Note that OpenCode telemetry occasionally logs both full and basename paths in `files_read` (e.g., `memory_on_1`: 5 unique / 6 logged; `memory_on_2`: 2 unique / 3 logged; `control_r1_3`: 17 unique / 34 logged).
+- **Root fix vs hacks / DNF (`0/5` vs `3/3` root-cause fixes):**
+  - All 3 memory-ON trials (`memory_on_1..3`) finished in 2 attempts and applied the exact 1-line root fix in `billing_engine/compliance.py` (`"region"` -> `"reporting_territory"`).
+  - None of the 5 control trials fixed `compliance.py`: `control_r1_1` removed intermediate discount rounding in `service.py` so the colliding `us-tx` cache hit accidentally matched `5.11`/`4.39`; `control_r1_4` rewrote `tests/test_pricing.py` (`5.11 -> 5.10`, `4.39 -> 4.38`) after a bogus `"v": "v3"` edit in `models.py`; `control_r1_2` (69 active tool-call turns, wrong edit in `audit.py`) and `control_r1_3` (76 active tool-call turns, 247,536 tokens) did not finish within 600s; `control_r1_5` did not finish within 600s (stalled 592s on turn 6 after 5 quick turns).
+- **One canonical dead-ends-skipped figure (`7`):** Both `results.md`, the dashboard KPI card, `DEMO_SCRIPT.md`, and `docs/demo.mp4` count **explicit `dead_end_skip` events logged by `continuum guard` before an edit** (`memory_on_1`: `4`, `memory_on_2`: `1`, `memory_on_3`: `2`; total **`7`**, median **`2`**, range **`1-4`**). (`control_r1_4` logged `6` self-inflicted `dead_end_skip` events against its own bogus `v3` note in its disposable empty control space; the dashboard KPI card totals memory-ON skips only = **`7`**.)
+- **Telemetry note:** OpenCode telemetry occasionally logs both full and basename paths in `files_read` (e.g., `memory_on_1`: 5 unique / 6 logged; `memory_on_2`: 2 unique / 3 logged; `control_r1_3`: 17 unique / 34 logged; `control_r1_4`: 17 unique / 18 logged).
 - **Disclosure of space contents:** Before each memory-ON trial, `team_continuum` was reset (`--preserve-keys`) and restored to all 5 clean `learning_run` notes (2 `DEAD_END`, 1 `WORKING_FIX`, 1 `DECISION`, 1 `HANDOFF`), matching the 4-step workflow where Agent A saves its discoveries and Agent B resumes.
-- **Excluded infra-failed runs (`runs/infra_failed/`, excluded from medians):**
-  - `control_off_1` (`google/gemini-3.6-flash`, 900s timeout, `RC=124`, 53,016 tokens, stalled on turn 9)
-  - `control_off_2` (`google/gemini-3.6-flash`, 900s timeout, `RC=124`, stalled on turn 1 with empty response)
-  - `control_r1_2` (`google/gemini-3.5-flash-lite`, 600s timeout, `RC=124`, 184,838 tokens, 16 files read, attempted a wrong edit in `audit.py`)
-  - `control_r1_3` (`google/gemini-3.5-flash-lite`, 600s timeout, `RC=124`, 247,536 tokens, 17 unique / 34 logged files read)
-- **Bug redesign archive (`runs/archive_v1_bug/`):** On the initial v1 bug (`$0.05` mismatch on `20.00` USD->EUR), `control_1..3` on `google/gemini-3.5-flash-lite` hit wrong edits in fewer than 2 of 3 trials (`control_1`: 2 attempts, 13 files, 188,476 tokens; `control_2`: 3 attempts, 15 files, 133,558 tokens; `control_3`: 2 attempts, 13 files, 136,789 tokens). Redesign #1 (commit `63ba9e3`) changed `addon-seat-tx` to `$5.50` so both pricing tests fail by exact `$0.01`, routed metadata through `ComplianceNotice.to_audit_metadata()`, and re-validated all 5 code states before running `learning_run`, `control_r1_1..3`, and `memory_on_1..3`.
+- **Prior archived runs:**
+  - `runs/infra_failed/` (prior `google/gemini-3.6-flash` 900s stalls, excluded from Redesign #1): `control_off_1` (stalled turn 9) and `control_off_2` (empty turn 1).
+  - `runs/archive_v1_bug/`: Initial v1 bug (`$0.05` mismatch on `20.00` USD->EUR) where `control_1..3` hit wrong edits in fewer than 2/3 trials (0–1/3), triggering Redesign #1 (commit `63ba9e3`).
 
 ---
 
@@ -99,7 +104,7 @@ Demo video (<= 3:00, 720p): [docs/demo.mp4](docs/demo.mp4).
 | Conflicting decisions | `mem.memories.list(labels={"type": "DECISION"})`, `mem.sources.list(...)`, `mem.ask(...)` | Detect older `DECISION` notes superseded by newer ones | [`memory.py` (`find_stale_decisions`)](memory.py#L976-L1180) |
 | CLI brief & guard | Calls `memory.recall` & `memory.search_dead_ends` | `continuum brief`, `continuum guard` (`dead_end_skip` logging) | [`cli.py` (`_cmd_brief`, `_cmd_guard`)](cli.py#L484-L611) |
 | CLI record, handoff, test | Calls `memory.remember`, `memory.handoff`, `memory.correct_memory`, `memory.find_stale_decisions` | `continuum record`, `handoff`, `test`, `correct`, `stale`, `telemetry` | [`cli.py` (`_cmd_record`–`_cmd_telemetry`)](cli.py#L629-L953) |
-| FastAPI dashboard | Calls `memory.context`, `memory.list_memories`, `memory.recall`, `memory.correct_memory`, `memory.forget` | Server-side dashboard API backing [`dashboard/index.html`](dashboard/index.html) | [`dashboard/app.py`](dashboard/app.py#L83-L189) |
+| FastAPI dashboard | Calls `memory.context`, `memory.list_memories`, `memory.recall`, `memory.correct_memory`, `memory.forget` | Server-side dashboard API backing [`dashboard/index.html`](dashboard/index.html) | [`dashboard/app.py`](dashboard/app.py#L83-L192) |
 | Team setup & reset | Calls `memory.create_scoped_key`, `memory.verify_scoped_key_scope`, `memory.forget_space`, `memory.forget` | Provision `CONTINUUM_AGENT_B_KEY`, reset `team_continuum` cleanly (`--preserve-keys`) | [`scripts/setup_team.py`](scripts/setup_team.py#L68-L142) & [`scripts/reset_space.py`](scripts/reset_space.py#L46-L128) |
 | Reproducible A/B harness | Calls `memory.forget`, `memory.remember`, `memory.handoff`, `memory.verify_scoped_key_scope`, `continuum` CLI | Run isolated OpenCode control (`off`) vs treatment (`on`) trials & replay `learning_run` | [`scripts/run_ab.py`](scripts/run_ab.py#L1-L453) |
 
@@ -123,11 +128,11 @@ Agent B (`opencode` / `agent_b`) never receives `GENIFFY_API_KEY`; [`scripts/run
 Verified live output from `.venv/bin/python scripts/setup_team.py --verify-env --space team_continuum`:
 
 ```text
-Scoped key isolation check for space='team_continuum': allowed_ok=True (X-Request-ID=9bbb88aa-141c-4282-8fb6-8ac8cfc0395d), blocked_space='test_unauthorized_scope_probe' rejected=True (status=403, code=out_of_scope, X-Request-ID=850b4153-002b-4c91-b615-0cbf12c43e9b)
+Scoped key isolation check for space='team_continuum': allowed_ok=True (X-Request-ID=21601ee8-fcab-45fd-a409-f699de917453), blocked_space='test_unauthorized_scope_probe' rejected=True (status=403, code=out_of_scope, X-Request-ID=6ac14fc2-82fa-476e-9be6-55fecefa6f4e)
 ```
 
-- **Allowed (`team_continuum`):** `HTTP 200` (`allowed_ok=True`, `X-Request-ID=9bbb88aa-141c-4282-8fb6-8ac8cfc0395d`).
-- **Blocked (`test_unauthorized_scope_probe`):** `HTTP 403` (`code=out_of_scope`, `X-Request-ID=850b4153-002b-4c91-b615-0cbf12c43e9b`).
+- **Allowed (`team_continuum`):** `HTTP 200` (`allowed_ok=True`, `X-Request-ID=21601ee8-fcab-45fd-a409-f699de917453`).
+- **Blocked (`test_unauthorized_scope_probe`):** `HTTP 403` (`code=out_of_scope`, `X-Request-ID=6ac14fc2-82fa-476e-9be6-55fecefa6f4e`).
 - **Approval gate reminder:** Turn ON **"Approve before agents use them"** at [geniffy.com/app/skills/review](https://geniffy.com/app/skills/review) before sharing keys with teammates.
 
 ---
@@ -184,13 +189,13 @@ Open `http://127.0.0.1:8000` to inspect live KPIs (`Dead Ends Skipped`, `Minutes
    ```
 3. **RETRIEVE — Fresh Agent B calls `continuum brief` and `continuum guard`:**
    With `demo/buggy-app` restored to baseline and `CONTINUUM_AGENT_B_KEY` active, Agent B reads `<memory>` notes from `team_continuum` and probes tempting fixes with `continuum guard`, hitting `KNOWN DEAD END — skip` before making bad edits.
-4. **CONTINUE — Run isolated 3x Control (`off`) vs 3x Treatment (`on`) trials & measure:**
+4. **CONTINUE — Run isolated Control (`off`) vs Treatment (`on`) trials & measure:**
    ```bash
    set -a; . ./.env; set +a
    git checkout -- demo/buggy-app
 
-   # 3x Control trials (memory OFF, disposable empty spaces, 600s hard timeout):
-   for i in 1 2 3; do
+   # Control trials (memory OFF, disposable empty spaces, 600s hard limit; DNF counted in Completion):
+   for i in 1 2 3 4 5; do
      .venv/bin/python scripts/run_ab.py --run-id "control_r1_${i}" --mode off --model google/gemini-3.5-flash-lite --timeout 600
    done
 
